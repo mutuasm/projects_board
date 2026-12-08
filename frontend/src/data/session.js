@@ -23,6 +23,7 @@ export const permissions = computed(() => ({
   canRepeatTasks: session.boot.data?.can_repeat_tasks ?? false,
   isSystemManager: session.boot.data?.is_system_manager ?? false,
   isManager: session.boot.data?.is_manager ?? false,
+  canViewEmployees: session.boot.data?.can_view_employees ?? false,
 }))
 
 /** Board columns = native Task status options, minus the template state. */

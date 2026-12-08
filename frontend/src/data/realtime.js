@@ -89,6 +89,11 @@ export function watchDoc(doctype, name, handler) {
   }
 }
 
+/** The app's one socket, for features that speak their own events (Flow). */
+export function realtimeSocket() {
+  return getSocket()
+}
+
 /** The current user's `notification` event: a new inbox item. */
 export function onNotification(handler) {
   const s = getSocket()

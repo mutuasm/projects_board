@@ -30,6 +30,9 @@ vice versa:
 | Saved views | `List Filter` (per user) |
 | Task history | `Version` (Frappe's audit trail) |
 | Costing & billing | `Project` rollups from Timesheet, Sales Order, Purchase Invoice |
+| Project overview | ERPNext's own `get_project_overview` (the Project form's Overview tab) |
+| Whose work | `Employee.user_id` → the user's assignments |
+| Ask Flow | Frappe Flow sessions (`Flow Session`), started in "Ask" approval mode |
 
 ### Desk integration
 
@@ -41,12 +44,19 @@ reapplied after `bench migrate` and undone by `bench uninstall-app`.
 
 ### Screens
 
-- **My Work** — every task assigned to you across projects, bucketed by due date.
+- **Home** — greeting, an **Ask Flow** box (Frappe's AI assistant, answering in place),
+  today's brief, team workload and upcoming milestones.
+- **Work** — every task assigned to you across projects, bucketed by due date. People
+  who can read Employee records can pick any active employee to see their work
+  (`/project-board/work?employee=HR-EMP-00001`); `/my-work` still redirects here.
 - **Projects** — portfolio of projects as cards or a table, with live task rollups.
 - **Board** — drag-and-drop Kanban; dropping a card writes `Task.status`.
 - **List** — grouped table with inline status / priority editing.
 - **Timeline** — Gantt bars from the expected start/end dates.
-- **Overview** — completion meter, status/priority breakdowns, workload, costing and billing.
+- **Overview** — ERPNext's Project Overview: open/overdue/hours/unbilled cards, planned
+  vs completed, tasks by status, needs attention, open tasks by assignee and
+  profitability, from the same data as the Project form; plus project details,
+  tasks in review and recent activity.
 - **Updates** — post and read native Project Updates as a status timeline.
 
 ### Working in it
@@ -56,8 +66,16 @@ reapplied after `bench migrate` and undone by `bench uninstall-app`.
   tree; every child card carries a coloured epic chip that filters the board.
 - **Tree list** — the list nests children under their parent to any depth, with
   expand/collapse per branch. Status and flat views are a click away.
-- **Swimlanes** — group the board by assignee, priority, type or epic.
+- **Swimlanes** — group the board by assignee, priority, type or epic. A column's `+`
+  inside a lane adds to that lane: under its epic, for its person, at its priority or type.
+- **New tasks under an epic** — with an epic picked in the rail, every New task (header,
+  column `+`, `c`) starts under it. Closed epics are skipped: ERPNext refuses open tasks
+  under them.
 - **Command palette** — `⌘K` to jump to a project, view or task; `?` lists every shortcut.
+  Type a question and press **Tab** to ask Flow; on a project or task the question
+  carries it as context.
+- **Flow** — the sidebar's Flow row (`⌘I`) opens Frappe's Flow panel. Flow asks before it
+  changes anything, and approvals can be answered in the answer card.
 - **Bulk actions** — multi-select in the list to restatus, reprioritise, reassign or delete.
 - **Saved views** — name a filter set; it follows you across devices.
 - **Timer** — start/stop on a task, filed as a Timesheet entry on stop.
@@ -79,8 +97,11 @@ The portal is responsive down to ~360px, not a separate mobile build:
 
 ### Requirements
 
-Frappe and ERPNext v16 (16.50 or later), Python 3.14 and Node 24, as ERPNext 16
-itself requires.
+Frappe v16.64 or later and ERPNext v16.62 or later (the Project Overview API and
+Flow arrived in those), Python 3.14 and Node 24, as ERPNext 16 itself requires.
+
+Ask Flow shows only once Flow is set up (a model with a key, in Flow's settings) and
+for users who may start a Flow chat: the **Flow User** role or System Manager.
 
 ### Install
 

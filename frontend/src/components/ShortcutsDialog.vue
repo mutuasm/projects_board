@@ -36,7 +36,7 @@ const shortcuts = [
   { keys: ['/'], label: 'Focus search' },
   { keys: ['C'], label: 'Create a task' },
   { keys: ['G', 'H'], label: 'Go to Home' },
-  { keys: ['G', 'W'], label: 'Go to My Work' },
+  { keys: ['G', 'W'], label: 'Go to Work' },
   { keys: ['G', 'P'], label: 'Go to Projects' },
   { keys: ['Esc'], label: 'Close the panel or dialog' },
   { keys: ['?'], label: 'Show this list' },

@@ -22,8 +22,8 @@
       collapsed ? 'lg:w-14' : 'lg:w-60',
     ]"
   >
-    <!-- brand: who this workspace belongs to and who is signed in; the menu
-         holds the other apps, the theme and logging out, as in Frappe CRM -->
+    <!-- brand: whose workspace this is; its menu is the app menu (other apps,
+         shortcuts), as in Frappe CRM. The signed-in user has the avatar menu at the foot. -->
     <div class="flex items-center gap-1 p-2">
       <div class="min-w-0 flex-1">
         <Dropdown :options="brandMenu">
@@ -48,7 +48,7 @@
               </span>
               <span v-if="!iconsOnly" class="min-w-0 flex-1">
                 <span class="block truncate text-base-medium leading-none text-ink-gray-9">{{ brand.name }}</span>
-                <span class="mt-1 block truncate text-sm leading-none text-ink-gray-7">{{ user.full_name }}</span>
+                <span class="mt-1 block truncate text-sm leading-none text-ink-gray-7">Project Board</span>
               </span>
               <LucideChevronDown v-if="!iconsOnly" class="size-4 shrink-0 text-ink-gray-5" />
             </button>
@@ -65,7 +65,7 @@
       </button>
     </div>
 
-    <!-- primary nav -->
+    <!-- Search, Notifications and Flow, set apart from the views as in Frappe CRM -->
     <nav class="flex flex-col gap-0.5 px-2">
       <SidebarLink
         label="Search"
@@ -84,10 +84,24 @@
         </template>
       </NotificationsBell>
 
+      <!-- Frappe adds Flow's panel (Cmd/Ctrl+I) to the page only for users who may use it -->
+      <SidebarLink
+        v-if="showFlow"
+        label="Flow"
+        :shortcut="flowShortcut"
+        :collapsed="iconsOnly"
+        @click="openFlow"
+      >
+        <FlowIcon class="size-4" />
+      </SidebarLink>
+    </nav>
+
+    <!-- the views -->
+    <nav class="mt-4 flex flex-col gap-0.5 px-2">
       <SidebarLink :to="{ name: 'Home' }" label="Home" :collapsed="iconsOnly">
         <LucideHome class="size-4" />
       </SidebarLink>
-      <SidebarLink :to="{ name: 'MyWork' }" label="My Work" :collapsed="iconsOnly">
+      <SidebarLink :to="{ name: 'Work' }" label="Work" :collapsed="iconsOnly">
         <LucideListChecks class="size-4" />
       </SidebarLink>
       <SidebarLink :to="{ name: 'Projects' }" label="Projects" :collapsed="iconsOnly">
@@ -172,7 +186,7 @@
 
     <div v-else class="flex-1" />
 
-    <!-- help, then collapse -->
+    <!-- help and collapse, then the signed-in user's avatar menu -->
     <div class="flex flex-col gap-0.5 p-2">
       <SidebarLink label="Help" :collapsed="iconsOnly" @click="emitBus(EVENTS.SHOW_SHORTCUTS)">
         <LucideCircleHelp class="size-4" />
@@ -185,6 +199,22 @@
       >
         <component :is="collapsed ? LucideArrowRightFromLine : LucideArrowLeftToLine" class="size-4" />
       </SidebarLink>
+
+      <Dropdown :options="userMenu" side="top" align="start">
+        <template #default="{ open }">
+          <button
+            class="mt-1 flex w-full min-w-0 items-center gap-2 rounded-6 p-1.5 text-left transition-colors hover:bg-surface-gray-2"
+            :class="[open && '!bg-surface-base shadow-sm', iconsOnly && 'justify-center']"
+            :title="iconsOnly ? user.full_name : undefined"
+            :aria-label="`Account: ${user.full_name}`"
+          >
+            <Avatar size="sm" :image="user.user_image" :label="user.full_name || user.name" />
+            <span v-if="!iconsOnly" class="min-w-0 flex-1 truncate text-sm text-ink-gray-8">
+              {{ user.full_name }}
+            </span>
+          </button>
+        </template>
+      </Dropdown>
     </div>
   </aside>
 
@@ -194,10 +224,12 @@
 <script setup>
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Dropdown, useColorScheme } from 'frappe-ui'
+import { Avatar, Dropdown, useColorScheme } from 'frappe-ui'
 import SidebarLink from './SidebarLink.vue'
 import CreateProjectDialog from './CreateProjectDialog.vue'
 import NotificationsBell from './NotificationsBell.vue'
+import FlowIcon from './flow/FlowIcon.vue'
+import { hasFlowLauncher, toggleFlowPanel } from '@/data/flow'
 import { brand, logout, permissions, user } from '@/data/session'
 import { installedApps, loadInstalledApps } from '@/data/apps'
 import { loadProjects, loadingProjects, projects } from '@/data/projects'
@@ -214,6 +246,7 @@ import LucideCheck from '~icons/lucide/check'
 import LucideLayoutGrid from '~icons/lucide/layout-grid'
 import LucideKeyboard from '~icons/lucide/keyboard'
 import LucideLogOut from '~icons/lucide/log-out'
+import LucideUserCog from '~icons/lucide/user-cog'
 import LucideArrowLeftToLine from '~icons/lucide/arrow-left-to-line'
 import LucideArrowRightFromLine from '~icons/lucide/arrow-right-from-line'
 
@@ -258,6 +291,14 @@ const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ct
 function openSearch() {
   closeSidebar()
   paletteOpen.value = true
+}
+
+const showFlow = hasFlowLauncher()
+const flowShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘I' : 'Ctrl I'
+
+function openFlow() {
+  closeSidebar()
+  toggleFlowPanel()
 }
 
 const brandLogo = computed(() => (logoFailed.value ? null : brand.value.logo))
@@ -324,6 +365,7 @@ const themeMenu = computed(() =>
   })),
 )
 
+/** The app menu, under the brand: other apps and help. */
 const brandMenu = computed(() => [
   {
     group: 'App',
@@ -331,14 +373,29 @@ const brandMenu = computed(() => [
     options: [
       { label: 'Apps', icon: LucideLayoutGrid, submenu: appsMenu.value },
       {
-        label: 'Theme',
-        icon: { light: LucideSun, dark: LucideMoon }[currentTheme.value] || LucideSunMoon,
-        submenu: themeMenu.value,
-      },
-      {
         label: 'Keyboard shortcuts',
         icon: LucideKeyboard,
         onClick: () => emitBus(EVENTS.SHOW_SHORTCUTS),
+      },
+    ],
+  },
+])
+
+/** The avatar menu at the foot: your settings, the theme and logging out. */
+const userMenu = computed(() => [
+  {
+    group: 'You',
+    hideLabel: true,
+    options: [
+      {
+        label: 'My settings',
+        icon: LucideUserCog,
+        onClick: () => window.open(`/desk/user/${encodeURIComponent(user.value?.name || '')}`, '_blank'),
+      },
+      {
+        label: 'Theme',
+        icon: { light: LucideSun, dark: LucideMoon }[currentTheme.value] || LucideSunMoon,
+        submenu: themeMenu.value,
       },
     ],
   },

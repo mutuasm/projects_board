@@ -48,7 +48,7 @@ onUnmounted(() => offShortcuts?.())
 
 useShortcuts({
   goHome: () => router.push({ name: 'Home' }),
-  goMyWork: () => router.push({ name: 'MyWork' }),
+  goWork: () => router.push({ name: 'Work' }),
   goProjects: () => router.push({ name: 'Projects' }),
   goBoard: () => {
     if (route.params.project)

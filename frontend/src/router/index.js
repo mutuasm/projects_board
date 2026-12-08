@@ -8,10 +8,13 @@ const routes = [
     component: () => import('@/pages/Home.vue'),
   },
   {
-    path: '/my-work',
-    name: 'MyWork',
-    component: () => import('@/pages/MyWork.vue'),
+    // anyone's work: yours by default, or an employee's with ?employee=
+    path: '/work',
+    name: 'Work',
+    component: () => import('@/pages/Work.vue'),
   },
+  // the page was "My Work" before it could show other people's
+  { path: '/my-work', redirect: { name: 'Work' } },
   {
     path: '/projects',
     name: 'Projects',

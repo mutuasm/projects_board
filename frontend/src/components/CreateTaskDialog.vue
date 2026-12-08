@@ -11,7 +11,7 @@
           @keydown.enter="submit"
         />
 
-        <!-- opened outside a project (e.g. from My Work): let the user pick one -->
+        <!-- opened outside a project (e.g. from Work): let the user pick one -->
         <NullableSelect
           v-if="!project"
           v-model="form.project"
@@ -151,6 +151,11 @@ const props = defineProps({
   defaultParent: { type: String, default: null },
   defaultIsGroup: { type: Boolean, default: false },
   defaultMilestone: { type: Boolean, default: false },
+  // who the task goes to; null means the signed-in user
+  defaultAssignees: { type: Array, default: null },
+  // a board swimlane's own value, when the task is added from inside one
+  defaultPriority: { type: String, default: null },
+  defaultType: { type: String, default: null },
 })
 const emit = defineEmits(['update:modelValue', 'created'])
 
@@ -184,8 +189,8 @@ function blankForm() {
     subject: '',
     description: '',
     status: props.defaultStatus || 'Open',
-    priority: 'Medium',
-    type: '',
+    priority: props.defaultPriority || 'Medium',
+    type: props.defaultType || '',
     task_weight: null,
     exp_start_date: '',
     exp_end_date: '',
@@ -230,7 +235,7 @@ const dialogTitle = computed(() => {
 const targetProject = computed(() => props.project || form.value.project || '')
 
 // Fetched rather than read from the board store, which only holds the project
-// last opened and is empty when the dialog is opened from My Work.
+// last opened and is empty when the dialog is opened from Work.
 const epics = ref([])
 const loadingParents = ref(false)
 let epicsRequest = 0
@@ -277,8 +282,13 @@ watch(show, async (open) => {
   if (!open) return
   errorMessage.value = ''
   form.value = blankForm()
-  // Assigning to yourself is the common case; still one click to remove.
-  form.value.assignees = user.value?.name ? [user.value.name] : []
+  // Assigning to yourself is the common case; still one click to remove. On someone
+  // else's Work page it is theirs.
+  form.value.assignees = props.defaultAssignees
+    ? [...props.defaultAssignees]
+    : user.value?.name
+      ? [user.value.name]
+      : []
   await nextTick()
   subjectInput.value?.focus()
 })

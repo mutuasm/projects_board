@@ -22,6 +22,14 @@
         </h2>
         <p class="mt-1.5 text-base text-ink-gray-5">{{ summaryLine }}</p>
 
+        <!-- Ask Flow, Frappe's AI assistant: the answer shows right here, as in Frappe CRM -->
+        <AskFlowBox
+          v-if="flowReady"
+          class="mt-6 sm:mt-8"
+          :team="scope === 'team' && permissions.isManager"
+          :overdue="overdueForMe"
+        />
+
         <!-- today's brief -->
         <section class="mt-10 sm:mt-14">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-3">
@@ -286,6 +294,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import AvatarStack from '@/components/AvatarStack.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import CreateTaskDialog from '@/components/CreateTaskDialog.vue'
+import AskFlowBox from '@/components/flow/AskFlowBox.vue'
+import { canAskFlow } from '@/data/flow'
 import api from '@/data/api'
 import { EVENTS, on } from '@/data/bus'
 import { loadProjects, projects } from '@/data/projects'
@@ -347,6 +357,11 @@ const project = ref(stored('pb:home-project', ''))
 const period = ref(stored('pb:home-period', 'last_month'))
 
 const brief = ref(null)
+/** Flow's box shows only for users who may chat with it, on sites where it is set up. */
+const flowReady = computed(() => canAskFlow())
+const overdueForMe = computed(() =>
+  scope.value === 'me' ? (brief.value?.items || []).filter((item) => item.kind === 'overdue').length : 0,
+)
 const briefError = ref(false)
 const workload = ref(null)
 const milestones = ref(null)

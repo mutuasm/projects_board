@@ -16,6 +16,8 @@ from frappe.desk.form.assign_to import remove as assign_to_remove
 from frappe.query_builder.functions import Count
 from frappe.utils import add_days, cint, flt, get_datetime, getdate, now_datetime, nowtime, today
 
+from project_board.flow import flow_available
+
 # Fields the board is allowed to write on a Task. Anything else has to go
 # through the desk form, which keeps this endpoint from becoming a generic
 # "set any field" hole.
@@ -177,6 +179,10 @@ def get_boot_info():
 		# false until `bench migrate` has switched Auto Repeat on for Task
 		"can_repeat_tasks": _repeat_ready(),
 		"is_system_manager": "System Manager" in frappe.get_roles(),
+		"employee": _session_employee(),
+		"can_view_employees": bool(frappe.db.table_exists("Employee"))
+		and frappe.has_permission("Employee", ptype="read"),
+		"can_ask_flow": flow_available(),
 		"brand": _brand(),
 		"options": get_field_options(),
 	}
@@ -705,14 +711,18 @@ def get_tasks(
 
 
 @frappe.whitelist()
-def get_my_tasks(include_completed: int = 0, completed_days: int = 0):
-	"""Every task the logged-in user is assigned to, across the projects they can see.
+def get_my_tasks(include_completed: int = 0, completed_days: int = 0, employee: str | None = None):
+	"""Every task a person is assigned to, across the projects the viewer can see.
+
+	The person is the logged-in user, or the user linked to `employee` (the Work
+	page's picker). Either way the rows come through get_list, so the viewer only
+	sees tasks they could open anyway.
 
 	`completed_days` keeps finished tasks from that recent window even when
 	`include_completed` is off, for the page's "recently completed" list. Older
 	finished work is paged in through get_my_done_tasks().
 	"""
-	open_assignments, names = _my_task_names()
+	open_assignments, names = _my_task_names(_work_user(employee))
 	if not names:
 		return []
 
@@ -740,9 +750,9 @@ def get_my_tasks(include_completed: int = 0, completed_days: int = 0):
 
 
 @frappe.whitelist()
-def get_my_done_tasks(start: int = 0, limit: int = 50):
-	"""Finished tasks you were on, newest first, a page at a time ("Show done")."""
-	open_assignments, names = _my_task_names()
+def get_my_done_tasks(start: int = 0, limit: int = 50, employee: str | None = None):
+	"""Finished tasks the person was on, newest first, a page at a time ("Show done")."""
+	open_assignments, names = _my_task_names(_work_user(employee))
 	if not names:
 		return []
 
@@ -761,14 +771,74 @@ def get_my_done_tasks(start: int = 0, limit: int = 50):
 	return _my_task_rows(tasks, open_assignments)
 
 
-def _my_task_names() -> tuple[set[str], set[str]]:
-	"""(tasks with an open assignment for you, every task you were assigned to).
+def _work_user(employee: str | None = None) -> str:
+	"""The user whose work is asked for: the signed-in user, or the one linked to `employee`.
+
+	Looking at someone else's work needs read access to their Employee record.
+	"""
+	if not employee:
+		return frappe.session.user
+	if not frappe.db.exists("Employee", employee):
+		frappe.throw(_("Employee {0} not found").format(employee), frappe.DoesNotExistError)
+	frappe.has_permission("Employee", ptype="read", doc=employee, throw=True)
+	user, name = frappe.db.get_value("Employee", employee, ["user_id", "employee_name"]) or (None, None)
+	if not user:
+		frappe.throw(
+			_("{0} has no user account, so no tasks can be assigned to them.").format(name or employee),
+			title=_("No user account"),
+		)
+	return user
+
+
+@frappe.whitelist()
+def get_employees(txt: str = "", limit: int = 20):
+	"""Active employees for the Work page's picker, those with a user account first.
+
+	Tasks are assigned to users, so an employee without one can be picked but has
+	no work to show. Needs read access to Employee: "select" (which Link fields use)
+	would otherwise let get_list hand out names, departments and logins.
+	"""
+	frappe.has_permission("Employee", ptype="read", throw=True)
+	or_filters = None
+	if txt:
+		or_filters = [
+			["employee_name", "like", f"%{txt}%"],
+			["name", "like", f"%{txt}%"],
+			["user_id", "like", f"%{txt}%"],
+			["department", "like", f"%{txt}%"],
+		]
+	employees = frappe.get_list(
+		"Employee",
+		filters={"status": "Active"},
+		or_filters=or_filters,
+		fields=["name", "employee_name", "user_id", "image", "department", "designation"],
+		order_by="employee_name asc",
+		limit_page_length=min(cint(limit) or 20, 100),
+	)
+	# stable sort: names stay alphabetical within each group
+	return sorted(employees, key=lambda employee: not employee.user_id)
+
+
+def _session_employee() -> dict | None:
+	"""The signed-in user's own active Employee record, for the Work page's picker."""
+	if not frappe.db.table_exists("Employee"):
+		return None
+	return frappe.db.get_value(
+		"Employee",
+		{"user_id": frappe.session.user, "status": "Active"},
+		["name", "employee_name", "image"],
+		as_dict=True,
+	)
+
+
+def _my_task_names(user: str | None = None) -> tuple[set[str], set[str]]:
+	"""(tasks with an open assignment for `user`, every task they were assigned to).
 
 	`_assign` only lists *open* assignments, and ERPNext closes an assignment
 	when its task is completed or the assignee marks their part done - so the
 	ToDo table is read too. A cancelled ToDo is an un-assignment.
 	"""
-	user = frappe.session.user
+	user = user or frappe.session.user
 	todos = frappe.get_all(
 		"ToDo",
 		filters={"allocated_to": user, "reference_type": "Task", "status": ("!=", "Cancelled")},
@@ -1210,105 +1280,6 @@ def log_time(
 # ---------------------------------------------------------------------------
 # analytics
 # ---------------------------------------------------------------------------
-
-
-@frappe.whitelist()
-def get_project_stats(project: str):
-	"""Numbers for the project overview tab, all derived from native fields."""
-	frappe.has_permission("Project", ptype="read", doc=project, throw=True)
-
-	doc = frappe.get_cached_doc("Project", project)
-	by_status = _task_counts_by_project([project]).get(project, {})
-
-	Task = frappe.qb.DocType("Task")
-	by_priority = (
-		frappe.qb.from_(Task)
-		.select(Task.priority, Count(Task.name).as_("count"))
-		.where((Task.project == project) & (Task.is_template == 0))
-		.groupby(Task.priority)
-	).run(as_dict=True)
-
-	overdue = frappe.db.count(
-		"Task",
-		{
-			"project": project,
-			"is_template": 0,
-			"status": ("not in", ["Completed", "Cancelled"]),
-			"exp_end_date": ("<", now_datetime()),
-		},
-	)
-
-	unassigned = frappe.db.count(
-		"Task",
-		{
-			"project": project,
-			"is_template": 0,
-			"status": ("not in", ["Completed", "Cancelled"]),
-			"_assign": ("in", ["", "[]", None]),
-		},
-	)
-
-	rows = frappe.get_all(
-		"Task",
-		filters={"project": project, "is_template": 0},
-		fields=["_assign", "status", "expected_time", "actual_time"],
-		ignore_permissions=True,
-	)
-
-	workload: dict[str, dict] = {}
-	for row in rows:
-		for user in _parse_assign(row._assign) or ["__unassigned__"]:
-			bucket = workload.setdefault(user, {"total": 0, "open": 0, "done": 0})
-			bucket["total"] += 1
-			if row.status in ("Completed", "Cancelled"):
-				bucket["done"] += 1
-			else:
-				bucket["open"] += 1
-
-	users = _user_map(set(workload) - {"__unassigned__"})
-	workload_list = []
-	for user, bucket in sorted(workload.items(), key=lambda kv: -kv[1]["open"]):
-		info = users.get(user) or {}
-		workload_list.append(
-			{
-				"user": user,
-				"full_name": "Unassigned" if user == "__unassigned__" else (info.get("full_name") or user),
-				"user_image": info.get("user_image"),
-				**bucket,
-			}
-		)
-
-	return {
-		"by_status": by_status,
-		"by_priority": {r.priority or "Unset": r.count for r in by_priority},
-		"overdue": overdue,
-		"unassigned": unassigned,
-		"workload": workload_list,
-		"percent_complete": flt(doc.percent_complete),
-		"expected_time": sum(flt(r.expected_time) for r in rows),
-		"actual_time": flt(doc.actual_time),
-		"estimated_costing": flt(doc.estimated_costing),
-		"total_costing_amount": flt(doc.total_costing_amount),
-		"total_billable_amount": flt(doc.total_billable_amount),
-		"total_billed_amount": flt(doc.total_billed_amount),
-		"total_sales_amount": flt(doc.total_sales_amount),
-		"total_purchase_cost": flt(doc.total_purchase_cost),
-		"total_consumed_material_cost": flt(doc.total_consumed_material_cost),
-		"gross_margin": flt(doc.gross_margin),
-		"per_gross_margin": flt(doc.per_gross_margin),
-		"currency": frappe.get_cached_value("Company", doc.company, "default_currency")
-		if doc.company
-		else None,
-		"blocked": frappe.db.count(
-			"Task",
-			{
-				"project": project,
-				"is_template": 0,
-				"status": ("not in", ["Completed", "Cancelled"]),
-				"depends_on_tasks": ("!=", ""),
-			},
-		),
-	}
 
 
 @frappe.whitelist()

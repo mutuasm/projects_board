@@ -18,19 +18,21 @@ export const api = {
     }),
   setProjectMembers: (project, users) =>
     call(`${NS}.set_project_members`, { project, users }),
-  getProjectStats: (project) => call(`${NS}.get_project_stats`, { project }),
   getProjectEpics: (project) => call(`${NS}.get_project_epics`, { project }),
   getActivity: (project, limit = 30) => call(`${NS}.get_activity`, { project, limit }),
 
   // tasks
   getTasks: (params) => call(`${NS}.get_tasks`, params),
-  getMyDoneTasks: (start = 0, limit = 50) =>
-    call(`${NS}.get_my_done_tasks`, { start, limit }),
-  getMyTasks: (includeCompleted = 0, completedDays = 0) =>
+  // `employee` is whose work: null for the signed-in user
+  getMyDoneTasks: (start = 0, limit = 50, employee = null) =>
+    call(`${NS}.get_my_done_tasks`, { start, limit, employee }),
+  getMyTasks: (includeCompleted = 0, completedDays = 0, employee = null) =>
     call(`${NS}.get_my_tasks`, {
       include_completed: includeCompleted,
       completed_days: completedDays,
+      employee,
     }),
+  getEmployees: (txt = '', limit = 30) => call(`${NS}.get_employees`, { txt, limit }),
   getTask: (name) => call(`${NS}.get_task`, { name }),
   createTask: (values) => call(`${NS}.create_task`, values),
   updateTask: (name, values) => call(`${NS}.update_task`, { name, values }),

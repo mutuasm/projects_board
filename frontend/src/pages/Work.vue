@@ -2,7 +2,12 @@
   <div class="flex h-full min-h-0 flex-col">
     <PageHeader>
       <template #title>
-        <h1 class="truncate font-medium">My Work</h1>
+        <h1 class="shrink-0 font-medium">Work</h1>
+        <!-- whose work: you, or anyone on the payroll you may look up -->
+        <template v-if="permissions.canViewEmployees">
+          <LucideChevronRight class="size-4 shrink-0 text-ink-gray-4" />
+          <EmployeePicker v-model="employee" :selected="viewed" @pick="(e) => (viewed = e)" />
+        </template>
         <span v-if="active.length" class="shrink-0 text-base text-ink-gray-5">
           {{ active.length }} open
         </span>
@@ -27,7 +32,7 @@
       <TextInput
         v-model="search"
         type="search"
-        placeholder="Filter my tasks"
+        :placeholder="isMe ? 'Filter my tasks' : `Filter ${firstName}'s tasks`"
         class="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-auto"
       >
         <template #prefix><LucideSearch class="size-3.5 text-ink-gray-5" /></template>
@@ -56,8 +61,8 @@
           <p class="mt-1 text-sm text-ink-gray-5">{{ todayLabel }} · {{ contextLine }}</p>
         </div>
 
-        <!-- sign-offs come first: they block someone else -->
-        <section v-if="reviews.length" class="mb-8">
+        <!-- sign-offs come first: they block someone else (yours only) -->
+        <section v-if="isMe && reviews.length" class="mb-8">
           <h2 class="mb-2 flex items-center gap-2 text-sm-medium text-ink-gray-9">
             <LucideClipboardCheck class="size-4 text-ink-amber-5" />
             Waiting on your review
@@ -105,9 +110,24 @@
         </div>
 
         <EmptyState
+          v-else-if="loadError"
+          title="Can't show this work"
+          :description="loadError"
+        >
+          <template #icon><LucideUserX class="size-5 text-ink-gray-5" /></template>
+          <div class="mt-2 flex gap-2">
+            <Button @click="employee = null">Back to my work</Button>
+          </div>
+        </EmptyState>
+
+        <EmptyState
           v-else-if="!active.length && !includeCompleted"
-          title="Nothing on your plate"
-          description="Tasks assigned to you show up here as soon as someone adds you - including tasks you share with other people."
+          :title="isMe ? 'Nothing on your plate' : `Nothing on ${firstName}'s plate`"
+          :description="
+            isMe
+              ? 'Tasks assigned to you show up here as soon as someone adds you - including tasks you share with other people.'
+              : `Tasks assigned to ${firstName} that you can see show up here.`
+          "
         >
           <template #icon><LucideCheckCheck class="size-5 text-ink-gray-5" /></template>
           <div class="mt-2 flex gap-2">
@@ -192,7 +212,11 @@
                     </p>
                     <Tooltip
                       v-if="task.my_assignment === 'done' && !isDone(task)"
-                      text="You marked your part done; the task itself is still open"
+                      :text="
+                        isMe
+                          ? 'You marked your part done; the task itself is still open'
+                          : `${firstName} marked their part done; the task itself is still open`
+                      "
                     >
                       <LucideCircleCheck class="size-3.5 shrink-0 text-ink-green-5" />
                     </Tooltip>
@@ -255,14 +279,18 @@
       </div>
     </div>
 
-    <CreateTaskDialog v-model="showNewTask" @created="load" />
+    <CreateTaskDialog
+      v-model="showNewTask"
+      :default-assignees="isMe || !viewedUser ? null : [viewedUser]"
+      @created="load"
+    />
     <CreateProjectDialog v-model="showNewProject" @created="onProjectCreated" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Button,
   Checkbox,
@@ -277,6 +305,7 @@ import AvatarStack from '@/components/AvatarStack.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import CreateProjectDialog from '@/components/CreateProjectDialog.vue'
 import CreateTaskDialog from '@/components/CreateTaskDialog.vue'
+import EmployeePicker from '@/components/EmployeePicker.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadMore from '@/components/LoadMore.vue'
 import PriorityIcon from '@/components/PriorityIcon.vue'
@@ -296,6 +325,42 @@ import { openTask } from '@/utils/taskPanel'
 const RECENT_DAYS = 14
 
 const router = useRouter()
+const route = useRoute()
+
+/** Whose work: an Employee name from ?employee=, or null for the signed-in user. */
+const employee = ref(route.query.employee || null)
+const viewed = ref(null)
+const loadError = ref('')
+const isMe = computed(() => !employee.value)
+const viewedUser = computed(() => (isMe.value ? user.value?.name : viewed.value?.user_id))
+const firstName = computed(() =>
+  isMe.value ? 'your' : (viewed.value?.employee_name || employee.value || '').split(' ')[0],
+)
+
+// the URL follows the pick, so someone's work can be linked to
+watch(employee, (value) => {
+  if ((route.query.employee || null) === value) return
+  const query = { ...route.query }
+  if (value) query.employee = value
+  else delete query.employee
+  router.replace({ ...route, query })
+})
+// ...and the pick follows the URL (back/forward, a pasted link)
+watch(
+  () => route.query.employee,
+  (value) => {
+    if (route.name === 'Work') employee.value = value || null
+  },
+)
+
+/** A pasted link only names the employee; their details come from the picker's search. */
+async function loadViewed() {
+  if (!employee.value || viewed.value?.name === employee.value) return
+  const rows = (await api.getEmployees(employee.value, 5).catch(() => [])) || []
+  const match = rows.find((row) => row.name === employee.value)
+  if (match) viewed.value = match
+}
+
 const myTasks = ref([])
 const loading = ref(false)
 const includeCompleted = ref(false)
@@ -353,10 +418,10 @@ const moreMenu = computed(() => [
     ? [{ label: 'New project', icon: 'lucide-folder-plus', onClick: () => (showNewProject.value = true) }]
     : []),
   {
-    label: 'My ToDo list in Desk',
+    label: isMe.value ? 'My ToDo list in Desk' : 'Their ToDo list in Desk',
     icon: 'lucide-external-link',
     onClick: () =>
-      window.open(`/desk/todo?allocated_to=${encodeURIComponent(user.value?.name || '')}`, '_blank'),
+      window.open(`/desk/todo?allocated_to=${encodeURIComponent(viewedUser.value || '')}`, '_blank'),
   },
   {
     label: 'Timesheets in Desk',
@@ -365,22 +430,43 @@ const moreMenu = computed(() => [
   },
 ])
 
+let loadRequest = 0
 async function load() {
+  const request = ++loadRequest
+  const who = employee.value
   loading.value = true
   try {
     const [rows, queue] = await Promise.all([
-      api.getMyTasks(0, RECENT_DAYS),
-      api.getReviewQueue(),
+      api.getMyTasks(0, RECENT_DAYS, who),
+      // the review queue is the signed-in user's own
+      who ? Promise.resolve([]) : api.getReviewQueue(),
     ])
+    if (request !== loadRequest) return
+    loadError.value = ''
     myTasks.value = rows || []
     reviews.value = queue || []
     if (includeCompleted.value) await loadDone({ reset: true })
   } catch (e) {
-    toast.error(e?.messages?.join(', ') || e?.message || 'Could not load your tasks')
+    if (request !== loadRequest) return
+    myTasks.value = []
+    reviews.value = []
+    const message = e?.messages?.join(', ') || e?.message || 'Could not load the tasks'
+    // someone you can't look up, or without a user account: say so on the page
+    if (who) loadError.value = message
+    else toast.error(message)
   } finally {
-    loading.value = false
+    if (request === loadRequest) loading.value = false
   }
 }
+
+watch(employee, () => {
+  myTasks.value = []
+  doneTasks.value = []
+  loadError.value = ''
+  if (!employee.value) viewed.value = null
+  loadViewed()
+  load()
+})
 
 const reviewLate = (task) =>
   task.review_date && dayjs(task.review_date).isBefore(dayjs().startOf('day'))
@@ -404,7 +490,7 @@ async function loadDone({ reset = false } = {}) {
   loadingDone.value = true
   try {
     const start = reset ? 0 : doneTasks.value.length
-    const page = (await api.getMyDoneTasks(start, DONE_PAGE)) || []
+    const page = (await api.getMyDoneTasks(start, DONE_PAGE, employee.value)) || []
     doneTasks.value = reset ? page : [...doneTasks.value, ...page]
     doneHasMore.value = page.length === DONE_PAGE
   } catch (e) {
@@ -415,7 +501,8 @@ async function loadDone({ reset = false } = {}) {
 }
 
 const isDone = (task) => ['Completed', 'Cancelled'].includes(task.status)
-const others = (task) => (task.assignees || []).filter((u) => u.name !== user.value?.name)
+/** The other people on a task, besides the person whose work this is. */
+const others = (task) => (task.assignees || []).filter((u) => u.name !== viewedUser.value)
 const sharedLabel = (task) =>
   `Shared with ${others(task)
     .map((u) => u.full_name || u.name)
@@ -593,6 +680,7 @@ const reloadSoon = batched(() => load(), 600)
 let stops = []
 onMounted(() => {
   stops = [on(EVENTS.TASK_UPDATED, () => reloadSoon()), onListUpdate('Task', () => reloadSoon())]
+  loadViewed()
   load()
   loadProjects()
 })
